@@ -327,6 +327,16 @@ export const scrubModelText = (value: string) =>
 const clean = (value: string, max: number) => clip(scrubModelText(value), max);
 
 /**
+ * models sometimes camelCase a prompt line into a fake step
+ * (e.g. "Merge related chatter…" → "mergeRelatedChatterIntoOneStep").
+ */
+export const isModelMetaStep = (text: string) => {
+  const t = text.trim();
+  if (!t || /\s/.test(t)) return false;
+  return /^[a-z]+(?:[A-Z][a-zA-Z0-9]*){2,}$/.test(t);
+};
+
+/**
  * models often put "5 tbsp" in unit (or amount) and leave the other blank.
  * pull the leading quantity out when that happens.
  */
@@ -347,8 +357,36 @@ export const splitMeasure = (amount: string, unit: string) => {
   return { amount, unit };
 };
 
+const ingredientKey = (i: {
+  amount: string;
+  unit: string;
+  name: string;
+  note: string;
+}) => `${i.amount}\0${i.unit}\0${i.name}\0${i.note}`;
+
 export const toRecipeInput = (value: Extracted) => {
   if (!value.found) return null;
+
+  const seenIngredients = new Set<string>();
+  const ingredients = value.ingredients
+    .map((i) => {
+      const split = splitMeasure(clean(i.amount, 40), clean(i.unit, 40));
+
+      return {
+        amount: split.amount,
+        unit: split.unit,
+        name: clean(i.name, 200).toLowerCase(),
+        note: clean(i.note, 200).toLowerCase(),
+      };
+    })
+    .filter((i) => {
+      if (!i.name) return false;
+      const key = ingredientKey(i);
+      if (seenIngredients.has(key)) return false;
+      seenIngredients.add(key);
+      return true;
+    })
+    .slice(0, 80);
 
   const parsed = recipeInput.safeParse({
     title: clean(value.title, 200),
@@ -360,22 +398,10 @@ export const toRecipeInput = (value: Extracted) => {
       .map((t) => clean(t, 40))
       .filter(Boolean)
       .slice(0, 20),
-    ingredients: value.ingredients
-      .map((i) => {
-        const split = splitMeasure(clean(i.amount, 40), clean(i.unit, 40));
-
-        return {
-          amount: split.amount,
-          unit: split.unit,
-          name: clean(i.name, 200).toLowerCase(),
-          note: clean(i.note, 200).toLowerCase(),
-        };
-      })
-      .filter((i) => i.name)
-      .slice(0, 80),
+    ingredients,
     instructions: value.instructions
       .map((t) => clean(t, 2000))
-      .filter(Boolean)
+      .filter((t) => t && !isModelMetaStep(t))
       .slice(0, 80)
       .map((t) => ({ text: t })),
   });
@@ -411,7 +437,8 @@ The input may include speech (transcript), a social caption, and OCR of on-scree
 - Title: a short normal recipe name (e.g. "Broccoli Cheddar Soup"). Never copy the video caption, hashtags, or emojis.
 - Description: one plain sentence grounded only in the input, or empty. No hashtags, emojis, or marketing fluff. Do not invent methods (e.g. do not say "no-bake" if they bake).
 - Ingredients: ${ingredientShape}
-- Instructions: short imperative steps a cook can follow (e.g. "Add 1/2 cup sour cream and mix until smooth."). Merge related chatter into one step.
+- List each ingredient once. Caption and overlays often repeat the same list — do not emit duplicate rows. If an item shows two units like 1/2 lb (240g), keep only the first.
+- Instructions: short imperative cook steps (e.g. "Add 1/2 cup sour cream and mix until smooth."). Fold consecutive related asides into the nearest action. Never emit editing advice, prompt wording, or camelCase labels as steps.
 - Prefer on-screen ingredient lists and amounts when speech is vague or missing. Combine speech + overlays; do not drop amounts that appear in the OCR.
 - Drop filler, taste reactions, merch plugs, and phrases like "we're going in with", "like that", "mmm".
 - Do not invent ingredients or amounts that are not in the caption, transcript, or OCR.

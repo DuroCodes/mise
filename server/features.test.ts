@@ -24,6 +24,7 @@ import {
   plannerRecipes,
   toMealPlan,
   toPhotoItems,
+  isModelMetaStep,
   scrubModelText,
   splitMeasure,
   toRecipeInput,
@@ -851,6 +852,32 @@ describe("Claude output normalization", () => {
       unit: "",
       name: "eggs",
     });
+  });
+
+  test("drops camelCase prompt-leak steps and duplicate ingredients", () => {
+    expect(isModelMetaStep("mergeRelatedChatterIntoOneStep")).toBe(true);
+    expect(isModelMetaStep("Add the onions and stir.")).toBe(false);
+    const recipe = toRecipeInput({
+      ...base,
+      ingredients: [
+        { amount: "2", unit: "tbsp", name: "butter", note: "" },
+        { amount: "2", unit: "tbsp", name: "butter", note: "" },
+        { amount: "1", unit: "tsp", name: "salt", note: "" },
+      ],
+      instructions: [
+        "Slice the onions.",
+        "mergeRelatedChatterIntoOneStep",
+        "Simmer for 10 minutes.",
+      ],
+    });
+    expect(recipe?.ingredients).toEqual([
+      { amount: "2", unit: "tbsp", name: "butter", note: "" },
+      { amount: "1", unit: "tsp", name: "salt", note: "" },
+    ]);
+    expect(recipe?.instructions).toEqual([
+      { text: "Slice the onions." },
+      { text: "Simmer for 10 minutes." },
+    ]);
   });
 });
 
