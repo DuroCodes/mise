@@ -389,11 +389,12 @@ export const recipeFromReel = async (raw: string) => {
   if (!media.ok) return media;
 
   try {
-    // OCR first: many reels only list ingredients on screen, and Whisper will
-    // invent ingredients from background music when nobody is talking.
-    const onScreen = await onScreenTextFromVideo(media.path, media.dir);
-    const trustOverlay =
-      onScreenLooksLikeRecipe(onScreen) && !captionIngredients;
+    // OCR when the caption lacks a measured list — otherwise the same cards
+    // get fed twice and the model duplicates ingredients.
+    const onScreen = captionIngredients
+      ? ""
+      : await onScreenTextFromVideo(media.path, media.dir);
+    const trustOverlay = onScreenLooksLikeRecipe(onScreen);
     // caption has amounts but not steps → always hear the narration for steps.
     // overlays alone are enough only when the caption wasn't already the source.
     let spokenText = "";
