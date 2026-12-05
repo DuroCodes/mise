@@ -140,13 +140,12 @@ function PantryPhoto({ onAdded }: { onAdded: (items: PantryItem[]) => void }) {
               onClick={() => input.current?.click()}
             >
               <CameraIcon data-icon="inline-start" />
-              {reading ? "Reading…" : "Take a photo"}
+              {reading ? "Reading…" : "Add a photo"}
             </Button>
             <input
               ref={input}
               type="file"
               accept="image/*"
-              capture="environment"
               className="sr-only"
               onChange={(event) => {
                 void read(event.target.files?.[0]);

@@ -358,7 +358,6 @@ function ImportDialog({
               ref={photoRef}
               type="file"
               accept="image/*"
-              capture="environment"
               className="sr-only"
               onChange={(event) => {
                 void choosePhoto(event.target.files?.[0]);
