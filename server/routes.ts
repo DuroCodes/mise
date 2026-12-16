@@ -1,3 +1,4 @@
+import { measure } from "./operations";
 import { z } from "zod";
 import { httpUrl, isoDay } from "../src/shared/recipe";
 import {
@@ -18,16 +19,7 @@ import {
   saveSetup,
 } from "./ai";
 import { isReelUrl, recipeFromReel } from "./reel";
-import {
-  addToPantry,
-  finishShopping,
-  listPantry,
-  missingFor,
-  moveCheckedToPantry,
-  pantrySuggestions,
-  removePantryItem,
-  updatePantryItem,
-} from "./pantry";
+import { finishShopping, listPantry, moveCheckedToPantry } from "./pantry";
 import { isAdmin, readJson, type Api } from "./api";
 import { getUserSettings, updateUserSettings } from "./user-settings";
 import { createBackupZip, restoreBackup } from "./backup";
@@ -48,15 +40,8 @@ import {
   readImportFile,
 } from "./import-file";
 import { parseRecipeHtml } from "./recipe-page";
-import { addPlan, listPlan, removePlan, slots, updatePlan } from "./plan";
-import {
-  clearItems,
-  listShopping,
-  mergeLines,
-  recipeLines,
-  removeItem,
-  updateItem,
-} from "./shopping";
+import { listPlan, slots } from "./plan";
+import { clearItems, listShopping, mergeLines, recipeLines } from "./shopping";
 import {
   addLog,
   createShare,
@@ -81,8 +66,6 @@ import {
 import { createStore, deleteStore, listStores, updateStore } from "./stores";
 import { saveUpload } from "./uploads";
 import { storeLayout } from "../src/shared/stores";
-const measure = z.enum(["original", "metric", "imperial"]).default("original");
-const servings = z.number().int().min(1).max(999).nullable();
 
 const readAiImage = async (file: FormDataEntryValue | null) => {
   if (!(file instanceof File) || file.size === 0)
@@ -204,35 +187,6 @@ export const registerRoutes = (api: Api) => {
     return c.json(null);
   });
 
-  // defaults live only on the create schema: zod applies a field's default
-  // even inside .partial(), which would blank fields a PATCH didn't send.
-  const itemFields = {
-    name: z.string().trim().min(1).max(200),
-    amount: z.string().trim().max(40),
-    unit: z.string().trim().max(40),
-    note: z.string().trim().max(200),
-  };
-  const itemInput = z.object({
-    name: itemFields.name,
-    amount: itemFields.amount.default(""),
-    unit: itemFields.unit.default(""),
-    note: itemFields.note.default(""),
-  });
-  const itemPatch = z
-    .object({ ...itemFields, checked: z.boolean() })
-    .partial()
-    .strict();
-
-  api.get("/shopping", (c) => c.json(listShopping(c.get("user").id)));
-
-  api.post("/shopping", async (c) => {
-    const parsed = itemInput.safeParse(await readJson(c.req.raw));
-    if (!parsed.success) return c.json({ error: "Name the item" }, 400);
-    const userId = c.get("user").id;
-    mergeLines(userId, [parsed.data]);
-    return c.json(listShopping(userId), 201);
-  });
-
   api.post("/shopping/recipes", async (c) => {
     const user = c.get("user");
     const parsed = z
@@ -262,27 +216,6 @@ export const registerRoutes = (api: Api) => {
     return c.json(listShopping(user.id));
   });
 
-  api.patch("/shopping/:id", async (c) => {
-    const parsed = itemPatch.safeParse(await readJson(c.req.raw));
-    if (!parsed.success) return c.json({ error: "Check the item" }, 400);
-    const patch = Object.fromEntries(
-      Object.entries(parsed.data).filter(([, value]) => value !== undefined)
-    );
-    if (!Object.keys(patch).length)
-      return c.json({ error: "Nothing to change" }, 400);
-    const userId = c.get("user").id;
-    if (!updateItem(userId, c.req.param("id"), patch))
-      return c.json({ error: "Item not found" }, 404);
-    return c.json(listShopping(userId));
-  });
-
-  api.delete("/shopping/:id", (c) => {
-    const userId = c.get("user").id;
-    if (!removeItem(userId, c.req.param("id")))
-      return c.json({ error: "Item not found" }, 404);
-    return c.json(listShopping(userId));
-  });
-
   api.post("/shopping/clear", async (c) => {
     const parsed = z
       .object({ which: z.enum(["checked", "all"]) })
@@ -291,66 +224,6 @@ export const registerRoutes = (api: Api) => {
     const userId = c.get("user").id;
     clearItems(userId, parsed.data.which);
     return c.json(listShopping(userId));
-  });
-
-  const pantryFields = {
-    name: z.string().trim().min(1).max(200),
-    amount: z.string().trim().max(40),
-    unit: z.string().trim().max(40),
-    note: z.string().trim().max(200),
-    expiresOn: isoDay.nullable(),
-  };
-  const pantryInput = z.object({
-    name: pantryFields.name,
-    amount: pantryFields.amount.default(""),
-    unit: pantryFields.unit.default(""),
-    note: pantryFields.note.default(""),
-    expiresOn: pantryFields.expiresOn.default(null),
-  });
-  const pantryPatch = z.object(pantryFields).partial().strict();
-  const todayParam = (raw: string | undefined) => {
-    const parsed = isoDay.safeParse(raw);
-    return parsed.success ? parsed.data : new Date().toISOString().slice(0, 10);
-  };
-
-  api.get("/pantry", (c) => c.json(listPantry(c.get("user").id)));
-
-  api.post("/pantry", async (c) => {
-    const parsed = pantryInput.safeParse(await readJson(c.req.raw));
-    if (!parsed.success) return c.json({ error: "Name the item" }, 400);
-    const userId = c.get("user").id;
-    if (listPantry(userId).length >= 500)
-      return c.json({ error: "Your pantry is full (500 items)" }, 400);
-    addToPantry(userId, [parsed.data]);
-    return c.json(listPantry(userId), 201);
-  });
-
-  api.patch("/pantry/:id", async (c) => {
-    const parsed = pantryPatch.safeParse(await readJson(c.req.raw));
-    if (!parsed.success) return c.json({ error: "Check the item" }, 400);
-    const userId = c.get("user").id;
-    if (!updatePantryItem(userId, c.req.param("id"), parsed.data))
-      return c.json({ error: "Item not found" }, 404);
-    return c.json(listPantry(userId));
-  });
-
-  api.delete("/pantry/:id", (c) => {
-    const userId = c.get("user").id;
-    if (!removePantryItem(userId, c.req.param("id")))
-      return c.json({ error: "Item not found" }, 404);
-    return c.json(listPantry(userId));
-  });
-
-  api.post("/pantry/batch", async (c) => {
-    const parsed = z
-      .object({ items: z.array(pantryInput).min(1).max(100) })
-      .safeParse(await readJson(c.req.raw));
-    if (!parsed.success) return c.json({ error: "Check the items" }, 400);
-    const userId = c.get("user").id;
-    if (listPantry(userId).length + parsed.data.items.length > 500)
-      return c.json({ error: "Your pantry is full (500 items)" }, 400);
-    addToPantry(userId, parsed.data.items);
-    return c.json(listPantry(userId), 201);
   });
 
   api.post("/ai/pantry-photo", async (c) => {
@@ -530,32 +403,6 @@ export const registerRoutes = (api: Api) => {
     return c.json(null);
   });
 
-  api.get("/pantry/suggestions", (c) =>
-    c.json(
-      pantrySuggestions(c.get("user").id, todayParam(c.req.query("today")))
-    )
-  );
-
-  api.post("/shopping/missing", async (c) => {
-    const user = c.get("user");
-    const parsed = z
-      .object({ recipeId: z.string(), measure })
-      .safeParse(await readJson(c.req.raw));
-    if (!parsed.success) return c.json({ error: "Pick a recipe" }, 400);
-    const recipe = getRecipe(parsed.data.recipeId, user.id, isAdmin(user));
-    if (!recipe) return c.json({ error: "Recipe not found" }, 404);
-    const missing = missingFor(user.id, recipe);
-    const lines = recipeLines(
-      recipe,
-      recipe.servings,
-      parsed.data.measure
-    ).filter((_, index) => missing.has(recipe.ingredients[index]?.name ?? ""));
-    if (!lines.length)
-      return c.json({ error: "You already have everything for this one" }, 400);
-    mergeLines(user.id, lines);
-    return c.json({ added: lines.length, shopping: listShopping(user.id) });
-  });
-
   api.post("/ai/find-recipes", async (c) => {
     if (!aiEnabled())
       return c.json({ error: "AI is not set up on this server" }, 400);
@@ -613,62 +460,6 @@ export const registerRoutes = (api: Api) => {
       .toISOString()
       .slice(0, 10);
 
-  const dayRange = (from: string, to: string) => {
-    const span =
-      (Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) /
-      86_400_000;
-    return span >= 0 && span <= 62;
-  };
-
-  api.get("/plan", (c) => {
-    const user = c.get("user");
-    const from = isoDay.safeParse(c.req.query("from"));
-    const to = isoDay.safeParse(c.req.query("to"));
-    if (!from.success || !to.success || !dayRange(from.data, to.data))
-      return c.json({ error: "Pick a range of up to two months" }, 400);
-    return c.json(listPlan(user.id, from.data, to.data, isAdmin(user)));
-  });
-
-  api.post("/plan", async (c) => {
-    const user = c.get("user");
-    const parsed = z
-      .object({
-        day: isoDay,
-        slot: z.enum(slots),
-        recipeId: z.string(),
-        servings: servings.default(null),
-      })
-      .safeParse(await readJson(c.req.raw));
-    if (!parsed.success)
-      return c.json({ error: "Pick a day and a recipe" }, 400);
-    if (!viewable(parsed.data.recipeId, user.id, isAdmin(user)))
-      return c.json({ error: "Recipe not found" }, 404);
-    const id = addPlan(user.id, parsed.data);
-    return c.json({ id }, 201);
-  });
-
-  api.patch("/plan/:id", async (c) => {
-    const parsed = z
-      .object({
-        day: isoDay.optional(),
-        slot: z.enum(slots).optional(),
-        servings: servings.optional(),
-      })
-      .safeParse(await readJson(c.req.raw));
-    if (!parsed.success) return c.json({ error: "Check the plan entry" }, 400);
-    if (!updatePlan(c.get("user").id, c.req.param("id"), parsed.data))
-      return c.json({ error: "Plan entry not found" }, 404);
-    return c.json(null);
-  });
-
-  api.delete("/plan/:id", (c) => {
-    if (!removePlan(c.get("user").id, c.req.param("id")))
-      return c.json({ error: "Plan entry not found" }, 404);
-    return c.json(null);
-  });
-
-  // suggests recipes for empty days and meals. Nothing is saved; the page adds
-  // the meals the cook keeps through POST /plan.
   api.post("/ai/plan-week", async (c) => {
     if (!aiEnabled())
       return c.json({ error: "AI is not set up on this server" }, 400);

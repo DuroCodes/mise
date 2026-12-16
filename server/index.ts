@@ -1,16 +1,17 @@
+import type { ApiEnv } from "./api";
+import { bearerToken, registerTokens } from "./tokens";
+import { registerOperations } from "./operations";
+import { handleMcp } from "./mcp";
 import { z } from "zod";
 import { Hono } from "hono";
 import { serveStatic } from "@hono/bun";
 import { bodyLimit } from "hono/body-limit";
 import { recipeInput } from "../src/shared/recipe";
-import { auth, sessionUser, withSignup, type SessionUser } from "./auth";
+import { auth, sessionUser, withSignup } from "./auth";
 import {
   countUsers,
-  createRecipe,
   deleteRecipe,
-  getRecipe,
   listAllRecipes,
-  listRecipes,
   listTags,
   listUsers,
   emailTaken,
@@ -63,7 +64,7 @@ const readJson = async (request: Request) => {
   }
 };
 
-const api = new Hono<{ Variables: { user: SessionUser } }>();
+const api = new Hono<ApiEnv>();
 
 const megabytes = (count: number) => count * 1024 * 1024;
 
@@ -93,11 +94,27 @@ api.use("*", async (c, next) => {
     path.startsWith("/api/invite/")
   )
     return next();
+  const header = c.req.header("Authorization");
+  if (header) {
+    const token = bearerToken(header);
+    if (!token) return c.json({ error: "Invalid or expired token" }, 401);
+    c.set("user", token.user);
+    c.set("scopes", token.scopes);
+    c.header("Cache-Control", "no-store");
+    return next();
+  }
   const current = await sessionUser(c.req.raw.headers);
   if (!current) return c.json({ error: "Sign in first" }, 401);
   c.set("user", current);
   return next();
 });
+
+registerOperations(api);
+// Only the explicitly scoped operations above accept personal access tokens.
+api.use("*", async (c, next) =>
+  c.get("scopes") ? c.json({ error: "Sign in with your account" }, 403) : next()
+);
+registerTokens(api);
 
 api.get("/health", (c) => c.json({ ok: true }));
 
@@ -165,25 +182,7 @@ api.delete("/invites/:id", (c) => {
 
 api.get("/me", (c) => c.json(c.get("user")));
 
-api.get("/recipes", (c) => c.json(listRecipes(c.get("user").id)));
-
 api.get("/tags", (c) => c.json(listTags(c.get("user").id)));
-
-api.get("/recipes/:id", (c) => {
-  const user = c.get("user");
-  const recipe = getRecipe(c.req.param("id"), user.id, user.role === "admin");
-  if (!recipe) return c.json({ error: "Recipe not found" }, 404);
-  return c.json(recipe);
-});
-
-api.post("/recipes", async (c) => {
-  const parsed = recipeInput.safeParse(await readJson(c.req.raw));
-  if (!parsed.success)
-    return c.json({ error: "Check the form and try again" }, 400);
-  const recipe = createRecipe(parsed.data, c.get("user").id);
-  if (!recipe) return c.json({ error: "Could not save recipe" }, 500);
-  return c.json(recipe, 201);
-});
 
 api.patch("/recipes/:id", async (c) => {
   const parsed = recipeInput.safeParse(await readJson(c.req.raw));
@@ -371,6 +370,9 @@ app.use(
 );
 app.on(["GET", "POST"], "/api/auth/*", (c) => auth.handler(c.req.raw));
 app.route("/api", api);
+app.all("/mcp", bodyLimit({ maxSize: megabytes(1) }), (c) =>
+  handleMcp(c.req.raw)
+);
 app.use("/uploads/*", serveStatic({ root: dataDir }));
 
 /** public origin when sitting behind a reverse proxy (Cloudflare, Caddy, …). */

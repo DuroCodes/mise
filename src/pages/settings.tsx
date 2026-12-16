@@ -4,6 +4,7 @@ import {
   CompassIcon,
   DownloadIcon,
   KeyRoundIcon,
+  PlugIcon,
   Share2Icon,
   SparklesIcon,
   SquarePlusIcon,
@@ -18,6 +19,7 @@ import {
 import { toast } from "sonner";
 import { cn } from "cn";
 import { InlineError } from "@/components/inline-error";
+import { AccessTokens } from "@/components/access-tokens";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -476,6 +478,12 @@ function SettingsPage() {
       <SendToMiseSection />
       <NotificationsSection />
       <AiSection />
+      <Section
+        icon={<PlugIcon className="size-4 text-brand" aria-hidden="true" />}
+        title="Integrations"
+      >
+        <AccessTokens />
+      </Section>
       <PasswordSection />
       <WalkthroughSection />
     </div>
