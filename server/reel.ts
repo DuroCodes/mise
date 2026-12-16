@@ -334,10 +334,10 @@ const spokenFromVideo = async (videoPath: string) => {
 
   const result = await transcribeFile(videoPath);
   // no speech is common (music + on-screen text only) — keep going with frames.
-  if (!result.ok && /No speech found/i.test(result.error!))
+  if (!result.ok && /No speech found/i.test(result.error))
     return { ok: true as const, value: "" };
 
-  return { ok: true as const, value: result.value! };
+  return result;
 };
 
 export const recipeFromReel = async (raw: string) => {

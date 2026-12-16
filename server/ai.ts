@@ -1126,7 +1126,7 @@ export const planMeals = async (input: {
   planned: { day: string; slot: string; title: string }[];
   fill: { day: string; slots: PlanSlot[] }[];
   notes: string;
-}) => {
+}): Promise<AiResult<MealPlanIdea>> => {
   if (!aiEnabled())
     return { ok: false, error: "AI is not set up on this server" };
 

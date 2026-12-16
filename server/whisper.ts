@@ -57,7 +57,7 @@ export const whisperStatus = () => {
 export type WhisperResult =
   { ok: true; value: string } | { ok: false; error: string };
 
-export const transcribeFile = async (path: string) => {
+export const transcribeFile = async (path: string): Promise<WhisperResult> => {
   const setup = whisperSetup();
   if (!setup)
     return {
