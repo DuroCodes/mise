@@ -58,8 +58,8 @@ function operation<S extends z.ZodObject>(
         };
       try {
         let body = run(user, parsed.data);
-        // The app refreshes lists from mutation responses. A write-only PAT
-        // must not get a copy of the user's existing items as a side effect.
+
+        // write-only pats must not leak existing list contents in the response
         if (
           granted &&
           ((scopes.includes("shopping:write") &&
@@ -68,6 +68,7 @@ function operation<S extends z.ZodObject>(
               !granted.includes("pantry:read")))
         )
           body = { ok: true };
+
         return { status: success, body };
       } catch (error) {
         if (!(error instanceof OperationError)) throw error;
@@ -86,7 +87,7 @@ const fields = {
   unit: z.string().trim().max(40),
   note: z.string().trim().max(200),
 };
-// Keep defaults off patches so omitted fields retain their existing values.
+// patches use fields without defaults so omitted keys keep existing values
 const line = z.object({
   name: fields.name,
   amount: fields.amount.default(""),

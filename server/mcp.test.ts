@@ -8,7 +8,7 @@ import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/
 import { tokenScopes } from "../src/shared/access-tokens";
 
 test("scoped REST and MCP access share validation, ownership and revocation", async () => {
-  // Use a separate process so the module-level database never touches app data.
+  // separate process so the module-level db never touches app data
   const dir = mkdtempSync(join(tmpdir(), "mise-mcp-"));
   const child = Bun.spawn(
     [

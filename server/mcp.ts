@@ -57,7 +57,7 @@ export async function handleMcp(request: Request) {
     });
   if (request.method !== "POST")
     return new Response(null, { status: 405, headers: { Allow: "POST" } });
-  // Stateless transport: each request (including tools/call) rechecks the PAT.
+
   const available = tools.filter(({ op }) => op.allowed(token.scopes));
   const server = new Server(
     { name: "mise", version: "1.0.0" },

@@ -4,6 +4,7 @@ import {
   FolderIcon,
   KeyRoundIcon,
   Link2Icon,
+  PlugIcon,
   ScanBarcodeIcon,
   SparklesIcon,
   StarIcon,
@@ -23,6 +24,7 @@ import { cn } from "cn";
 import { compose, rawBase, repo } from "./build-info";
 import { Command } from "./command";
 import { mergeInto, weekList } from "./demo-data";
+import { McpDemo } from "./demos/mcp";
 import { PantryDemo } from "./demos/pantry";
 import { PlanDemo } from "./demos/plan";
 import { CookDemo, RecipeDemo } from "./demos/recipe";
@@ -60,6 +62,7 @@ const nav = [
   { href: "#plan", label: "Plan" },
   { href: "#shopping", label: "Shopping" },
   { href: "#pantry", label: "Pantry" },
+  { href: "#mcp", label: "MCP" },
   { href: "#install", label: "Install" },
 ] as const;
 
@@ -155,6 +158,13 @@ const features = [
     blurb: "See what you can cook with what's on hand.",
     icon: tabs[3].icon,
     demo: "pantry" as const,
+  },
+  {
+    id: "mcp",
+    title: "MCP server",
+    blurb: "Connect your own assistant, scoped to what you allow.",
+    icon: PlugIcon,
+    demo: "mcp" as const,
   },
 ] as const;
 
@@ -337,6 +347,7 @@ function Home() {
                       }
                     />
                   )}
+                  {feature.demo === "mcp" && <McpDemo />}
                 </DemoShell>
               </section>
             );

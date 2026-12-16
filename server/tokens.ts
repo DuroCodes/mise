@@ -2,7 +2,6 @@ import { createHash, randomBytes } from "node:crypto";
 import { and, desc, eq } from "drizzle-orm";
 import { tokenInput } from "../src/shared/access-tokens";
 import { readJson, type Api } from "./api";
-import type { SessionUser } from "./auth";
 import { db } from "./db";
 import { accessTokens, user } from "./db/schema";
 
@@ -11,10 +10,9 @@ export { tokenScopes } from "../src/shared/access-tokens";
 const digest = (token: string) =>
   createHash("sha256").update(token).digest("hex");
 
-export const authenticateToken = (
-  rawToken: string
-): { user: SessionUser; scopes: string[] } | null => {
+export const authenticateToken = (rawToken: string) => {
   if (!/^mise_[A-Za-z0-9_-]{43}$/.test(rawToken)) return null;
+
   const row = db
     .select({
       id: accessTokens.id,
@@ -33,15 +31,17 @@ export const authenticateToken = (
     .where(eq(accessTokens.digest, digest(rawToken)))
     .get();
   const now = new Date();
+
   if (!row || (row.expiresAt && row.expiresAt <= now)) return null;
 
-  // A single agent interaction can make many calls. Avoid writing on every one.
+  // throttle lastUsedAt writes; agents call often
   if (!row.lastUsedAt || now.getTime() - row.lastUsedAt.getTime() >= 60_000) {
     db.update(accessTokens)
       .set({ lastUsedAt: now })
       .where(eq(accessTokens.id, row.id))
       .run();
   }
+
   return { user: row.owner, scopes: row.scopes };
 };
 
@@ -111,10 +111,12 @@ export const registerTokens = (api: Api) => {
   });
 };
 
-// Even an administrator's integration only needs ordinary recipe visibility.
+// pats never inherit admin recipe visibility
 export const bearerToken = (header: string) => {
   const raw = /^Bearer (\S+)$/i.exec(header)?.[1];
   const token = raw && authenticateToken(raw);
+
   if (!token) return null;
+
   return { ...token, user: { ...token.user, role: "member" } };
 };

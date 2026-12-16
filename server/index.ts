@@ -110,7 +110,7 @@ api.use("*", async (c, next) => {
 });
 
 registerOperations(api);
-// Only the explicitly scoped operations above accept personal access tokens.
+// pats only reach the scoped operations registered above
 api.use("*", async (c, next) =>
   c.get("scopes") ? c.json({ error: "Sign in with your account" }, 403) : next()
 );
