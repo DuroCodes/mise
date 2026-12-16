@@ -4,59 +4,32 @@ import { useState } from "react";
 import { cn } from "cn";
 import { Button } from "@/components/ui/button";
 import { easeOut } from "@/lib/motion";
-import { tokenScopes, type TokenInput } from "@/shared/access-tokens";
+import {
+  scopeLabels,
+  tokenScopes,
+  toolScopes,
+  type TokenScope,
+  type ToolName,
+} from "@/shared/access-tokens";
 
-type Scope = TokenInput["scopes"][number];
+const allToolScopes = Object.values(toolScopes);
 
-const scopeLabels: Record<Scope, string> = {
-  "recipes:read": "Read recipes",
-  "recipes:write": "Create recipes",
-  "pantry:read": "Read pantry",
-  "pantry:write": "Manage pantry",
-  "plan:read": "Read meal plan",
-  "plan:write": "Manage meal plan",
-  "shopping:read": "Read shopping list",
-  "shopping:write": "Manage shopping list",
-};
-
-const toolScopes: readonly (readonly Scope[])[] = [
-  ["recipes:read"],
-  ["recipes:read"],
-  ["recipes:write"],
-  ["pantry:read"],
-  ["pantry:write"],
-  ["pantry:write"],
-  ["pantry:write"],
-  ["pantry:write"],
-  ["pantry:read", "recipes:read"],
-  ["plan:read"],
-  ["plan:write"],
-  ["plan:write"],
-  ["plan:write"],
-  ["shopping:read"],
-  ["shopping:write"],
-  ["shopping:write"],
-  ["shopping:write"],
-  ["shopping:write", "recipes:read", "pantry:read"],
-];
-
-const examples = [
+const examples: readonly {
+  id: string;
+  label: string;
+  short: string;
+  prompt: string;
+  calls: readonly { tool: ToolName; summary: string }[];
+  reply: string;
+}[] = [
   {
     id: "expiring",
     label: "Use expiring",
     short: "Expiring",
     prompt: "What can I cook with things expiring soon?",
     calls: [
-      {
-        tool: "list_pantry",
-        summary: "scallions (1d), soft tofu (2d)",
-        scopes: ["pantry:read"] as readonly Scope[],
-      },
-      {
-        tool: "suggest_recipes",
-        summary: "Egg fried rice, Miso soup",
-        scopes: ["pantry:read", "recipes:read"] as readonly Scope[],
-      },
+      { tool: "list_pantry", summary: "scallions (1d), soft tofu (2d)" },
+      { tool: "suggest_recipes", summary: "Egg fried rice, Miso soup" },
     ],
     reply:
       "Scallions expire tomorrow and soft tofu in 2 days. You have everything for Egg fried rice, or you can make Miso soup if you pick up dashi and dried wakame.",
@@ -66,13 +39,7 @@ const examples = [
     label: "Plan dinner",
     short: "Plan",
     prompt: "Schedule Miso soup for Thursday dinner.",
-    calls: [
-      {
-        tool: "schedule_meal",
-        summary: "Miso soup · Thursday dinner",
-        scopes: ["plan:write"] as readonly Scope[],
-      },
-    ],
+    calls: [{ tool: "schedule_meal", summary: "Miso soup · Thursday dinner" }],
     reply: "Added Miso soup to Thursday dinner on your meal plan.",
   },
   {
@@ -84,18 +51,13 @@ const examples = [
       {
         tool: "add_missing_ingredients",
         summary: "4 cups dashi, 2 tbsp dried wakame",
-        scopes: [
-          "recipes:read",
-          "pantry:read",
-          "shopping:write",
-        ] as readonly Scope[],
       },
     ],
     reply: "Added 4 cups dashi and 2 tbsp dried wakame to your shopping list.",
   },
-] as const;
+];
 
-const defaultScopes: readonly Scope[] = [
+const defaultScopes: readonly TokenScope[] = [
   "recipes:read",
   "pantry:read",
   "plan:read",
@@ -104,37 +66,32 @@ const defaultScopes: readonly Scope[] = [
 ];
 
 function McpDemo() {
-  const [scopes, setScopes] = useState<ReadonlySet<Scope>>(
+  const [scopes, setScopes] = useState<ReadonlySet<TokenScope>>(
     () => new Set(defaultScopes)
   );
-  const [selected, setSelected] =
-    useState<(typeof examples)[number]["id"]>("expiring");
+  const [selected, setSelected] = useState("expiring");
 
   const example =
     examples.find((entry) => entry.id === selected) ?? examples[0];
-  const enabledTools = toolScopes.filter((required) =>
+  const enabledTools = allToolScopes.filter((required) =>
     required.every((scope) => scopes.has(scope))
   ).length;
-  const missingScopes = [
-    ...new Set(
-      example.calls.flatMap((call) =>
-        call.scopes.filter((scope) => !scopes.has(scope))
-      )
-    ),
-  ];
+  const calls = example.calls.map((call) => ({
+    ...call,
+    missing: toolScopes[call.tool].filter((scope) => !scopes.has(scope)),
+  }));
+  const missingScopes = [...new Set(calls.flatMap((call) => call.missing))];
 
-  const toggleScope = (scope: Scope) => {
-    const next = new Set(scopes);
-    if (next.has(scope)) next.delete(scope);
-    else next.add(scope);
-    setScopes(next);
-  };
+  const toggleScope = (scope: TokenScope) =>
+    setScopes((current) => {
+      const next = new Set(current);
+      if (next.has(scope)) next.delete(scope);
+      else next.add(scope);
+      return next;
+    });
 
-  const allowMissing = () => {
-    const next = new Set(scopes);
-    for (const scope of missingScopes) next.add(scope);
-    setScopes(next);
-  };
+  const allowMissing = () =>
+    setScopes((current) => new Set([...current, ...missingScopes]));
 
   return (
     <div className="space-y-4 p-4 sm:p-5">
@@ -179,7 +136,7 @@ function McpDemo() {
             <div className="flex items-baseline justify-between gap-2">
               <p className="text-sm font-medium">Kitchen assistant</p>
               <span className="text-xs text-muted-foreground tabular-nums">
-                {enabledTools} of {toolScopes.length} tools
+                {enabledTools} of {allToolScopes.length} tools
               </span>
             </div>
             <fieldset className="grid grid-cols-2 gap-x-3 gap-y-2.5">
@@ -222,19 +179,16 @@ function McpDemo() {
               </div>
 
               <ul className="space-y-1.5">
-                {example.calls.map((call) => {
-                  const missing = call.scopes.filter(
-                    (scope) => !scopes.has(scope)
-                  );
-                  const allowed = missing.length === 0;
+                {calls.map((call) => {
+                  const allowed = call.missing.length === 0;
                   return (
                     <li
                       key={call.tool}
                       className={cn(
-                        "flex flex-wrap items-center justify-between gap-x-3 gap-y-1 rounded-lg px-2.5 py-1.5 text-xs ring-1",
+                        "flex flex-wrap items-center justify-between gap-x-3 gap-y-1 rounded-lg px-2.5 py-1.5 text-xs ring-1 ring-foreground/10",
                         allowed
-                          ? "bg-muted/30 ring-foreground/10"
-                          : "bg-muted/20 text-muted-foreground ring-foreground/10"
+                          ? "bg-muted/30"
+                          : "bg-muted/20 text-muted-foreground"
                       )}
                     >
                       <span className="flex items-center gap-1.5 font-mono font-medium">
@@ -254,7 +208,7 @@ function McpDemo() {
                       <span className="text-muted-foreground">
                         {allowed
                           ? call.summary
-                          : `Needs ${missing.map((scope) => scopeLabels[scope]).join(", ")}`}
+                          : `Needs ${call.missing.map((scope) => scopeLabels[scope]).join(", ")}`}
                       </span>
                     </li>
                   );

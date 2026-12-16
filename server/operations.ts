@@ -1,11 +1,16 @@
 import { z } from "zod";
+import {
+  toolScopes,
+  type TokenScope,
+  type ToolName,
+} from "../src/shared/access-tokens";
 import { isoDay, recipeInput } from "../src/shared/recipe";
-import type { tokenScopes } from "../src/shared/access-tokens";
-import type { SessionUser } from "./auth";
 import { isAdmin, readJson, type Api } from "./api";
+import type { SessionUser } from "./auth";
 import { createRecipe, getRecipe, listRecipes, viewable } from "./db";
 import {
   addToPantry,
+  countPantry,
   listPantry,
   missingFor,
   pantrySuggestions,
@@ -21,8 +26,8 @@ import {
   updateItem,
 } from "./shopping";
 
-type Scope = (typeof tokenScopes)[number];
 type Method = "GET" | "POST" | "PATCH" | "DELETE";
+
 class OperationError extends Error {
   status: 400 | 404 | 500;
   constructor(message: string, status: 400 | 404 | 500 = 400) {
@@ -31,45 +36,62 @@ class OperationError extends Error {
   }
 }
 
+const requireFound = <T>(
+  value: T | null | false | undefined,
+  message: string
+): T => {
+  if (!value) throw new OperationError(message, 404);
+  return value;
+};
+
+const assertPatch = (patch: Record<string, unknown>) => {
+  if (!Object.keys(patch).length) throw new OperationError("Nothing to change");
+};
+
+const listReadScopeFor = (scopes: readonly TokenScope[]): TokenScope | null =>
+  scopes.includes("shopping:write")
+    ? "shopping:read"
+    : scopes.includes("pantry:write")
+      ? "pantry:read"
+      : null;
+
 function operation<S extends z.ZodObject>(
   method: Method,
   path: string,
-  name: string,
+  name: ToolName,
   description: string,
-  scopes: Scope[],
   schema: S,
-  run: (user: SessionUser, input: z.output<S>) => unknown,
+  run: (user: SessionUser, input: z.output<S>, canRead: boolean) => unknown,
   success: 200 | 201 = 200
 ) {
+  const scopes: readonly TokenScope[] = toolScopes[name];
+  const listReadScope = listReadScopeFor(scopes);
   return {
     method,
     path,
     name,
     description,
     schema,
-    allowed: (granted: string[]) =>
-      scopes.every((scope) => granted.includes(scope)),
-    execute(user: SessionUser, raw: unknown, granted?: string[]) {
+    allowed: (granted: ReadonlySet<TokenScope>) =>
+      scopes.every((scope) => granted.has(scope)),
+    execute(
+      user: SessionUser,
+      raw: unknown,
+      granted?: ReadonlySet<TokenScope>
+    ) {
       const parsed = schema.safeParse(raw);
       if (!parsed.success)
         return {
           status: 400 as const,
-          body: { error: parsed.error.issues[0].message },
+          body: { error: parsed.error.issues[0]?.message ?? "Invalid input" },
         };
+      const hideList = Boolean(
+        listReadScope && granted && !granted.has(listReadScope)
+      );
       try {
-        let body = run(user, parsed.data);
-
+        const body = run(user, parsed.data, !hideList);
         // write-only pats must not leak existing list contents in the response
-        if (
-          granted &&
-          ((scopes.includes("shopping:write") &&
-            !granted.includes("shopping:read")) ||
-            (scopes.includes("pantry:write") &&
-              !granted.includes("pantry:read")))
-        )
-          body = { ok: true };
-
-        return { status: success, body };
+        return { status: success, body: hideList ? { ok: true } : body };
       } catch (error) {
         if (!(error instanceof OperationError)) throw error;
         return { status: error.status, body: { error: error.message } };
@@ -88,6 +110,8 @@ const fields = {
   note: z.string().trim().max(200),
 };
 // patches use fields without defaults so omitted keys keep existing values
+const patchSchema = <T extends z.ZodRawShape>(shape: T) =>
+  z.strictObject(shape).partial().extend({ id });
 const line = z.object({
   name: fields.name,
   amount: fields.amount.default(""),
@@ -101,11 +125,15 @@ export const measure = z
   .enum(["original", "metric", "imperial"])
   .default("original");
 
-function addItems(user: SessionUser, items: z.output<typeof pantryLine>[]) {
-  if (listPantry(user.id).length + items.length > 500)
+function addItems(
+  user: SessionUser,
+  items: z.output<typeof pantryLine>[],
+  canRead: boolean
+) {
+  if (countPantry(user.id) + items.length > 500)
     throw new OperationError("Your pantry is full (500 items)");
   addToPantry(user.id, items);
-  return listPantry(user.id);
+  return canRead ? listPantry(user.id) : null;
 }
 
 export const operations = [
@@ -114,7 +142,6 @@ export const operations = [
     "/recipes",
     "search_recipes",
     "Find accessible recipes by title or tag. Returns up to 30 summaries, most recently updated first. Increment offset by 30 for the next page.",
-    ["recipes:read"],
     z.object({
       query: z.string().optional(),
       offset: z.coerce.number().int().nonnegative().optional(),
@@ -122,15 +149,14 @@ export const operations = [
     (user, { query, offset }) => {
       const recipes = listRecipes(user.id);
       const q = query?.trim().toLowerCase();
-      return (
-        q
-          ? recipes.filter((r) =>
-              [r.title, ...r.tags].some((text) =>
-                text.toLowerCase().includes(q)
-              )
-            )
-          : recipes
-      ).slice(offset ?? 0);
+      const filtered = q
+        ? recipes.filter(
+            (r) =>
+              r.title.toLowerCase().includes(q) ||
+              r.tags.some((tag) => tag.toLowerCase().includes(q))
+          )
+        : recipes;
+      return offset ? filtered.slice(offset) : filtered;
     }
   ),
   operation(
@@ -138,20 +164,15 @@ export const operations = [
     "/recipes/:id",
     "get_recipe",
     "Read a recipe by ID.",
-    ["recipes:read"],
     byId,
-    (user, { id }) => {
-      const recipe = getRecipe(id, user.id, isAdmin(user));
-      if (!recipe) throw new OperationError("Recipe not found", 404);
-      return recipe;
-    }
+    (user, { id }) =>
+      requireFound(getRecipe(id, user.id, isAdmin(user)), "Recipe not found")
   ),
   operation(
     "POST",
     "/recipes",
     "create_recipe",
     "Save a new recipe. Defaults to private.",
-    ["recipes:write"],
     recipeInput,
     (user, input) => {
       const recipe = createRecipe(input, user.id);
@@ -165,7 +186,6 @@ export const operations = [
     "/pantry",
     "list_pantry",
     "List pantry items, quantities and expiry dates.",
-    ["pantry:read"],
     empty,
     (user) => listPantry(user.id)
   ),
@@ -174,9 +194,8 @@ export const operations = [
     "/pantry",
     "add_pantry_item",
     "Add an item, combining compatible quantities.",
-    ["pantry:write"],
     pantryLine,
-    (user, item) => addItems(user, [item]),
+    (user, item, canRead) => addItems(user, [item], canRead),
     201
   ),
   operation(
@@ -184,9 +203,8 @@ export const operations = [
     "/pantry/batch",
     "add_pantry_items",
     "Add up to 100 pantry items. Compatible quantities are added together.",
-    ["pantry:write"],
     z.object({ items: z.array(pantryLine).min(1).max(100) }),
-    (user, { items }) => addItems(user, items),
+    (user, { items }, canRead) => addItems(user, items, canRead),
     201
   ),
   operation(
@@ -194,17 +212,11 @@ export const operations = [
     "/pantry/:id",
     "update_pantry_item",
     "Set fields on a pantry item. Amount replaces the current quantity.",
-    ["pantry:write"],
-    z
-      .strictObject({ ...fields, expiresOn: isoDay.nullable() })
-      .partial()
-      .extend({ id }),
-    (user, { id, ...patch }) => {
-      if (!Object.keys(patch).length)
-        throw new OperationError("Nothing to change");
-      if (!updatePantryItem(user.id, id, patch))
-        throw new OperationError("Item not found", 404);
-      return listPantry(user.id);
+    patchSchema({ ...fields, expiresOn: isoDay.nullable() }),
+    (user, { id, ...patch }, canRead) => {
+      assertPatch(patch);
+      requireFound(updatePantryItem(user.id, id, patch), "Item not found");
+      return canRead ? listPantry(user.id) : null;
     }
   ),
   operation(
@@ -212,12 +224,10 @@ export const operations = [
     "/pantry/:id",
     "remove_pantry_item",
     "Remove a pantry item by ID.",
-    ["pantry:write"],
     byId,
-    (user, { id }) => {
-      if (!removePantryItem(user.id, id))
-        throw new OperationError("Item not found", 404);
-      return listPantry(user.id);
+    (user, { id }, canRead) => {
+      requireFound(removePantryItem(user.id, id), "Item not found");
+      return canRead ? listPantry(user.id) : null;
     }
   ),
   operation(
@@ -225,7 +235,6 @@ export const operations = [
     "/pantry/suggestions",
     "suggest_recipes",
     "Rank recipes by pantry coverage and ingredients expiring soon. Pass today's local date.",
-    ["pantry:read", "recipes:read"],
     z.object({ today: isoDay.optional() }),
     (user, { today }) =>
       pantrySuggestions(user.id, today ?? new Date().toISOString().slice(0, 10))
@@ -235,10 +244,9 @@ export const operations = [
     "/plan",
     "get_meal_plan",
     "Read meals in an inclusive date range of up to 62 days apart.",
-    ["plan:read"],
     z.object({ from: isoDay, to: isoDay }),
     (user, { from, to }) => {
-      const span = (Date.parse(to) - Date.parse(from)) / 86400000;
+      const span = (Date.parse(to) - Date.parse(from)) / 86_400_000;
       if (span < 0 || span > 62)
         throw new OperationError("Pick a range of up to two months");
       return listPlan(user.id, from, to, isAdmin(user));
@@ -249,7 +257,6 @@ export const operations = [
     "/plan",
     "schedule_meal",
     "Add a saved recipe to a meal slot. Multiple meals can share a slot.",
-    ["plan:write"],
     z.object({
       day: isoDay,
       slot,
@@ -257,8 +264,10 @@ export const operations = [
       servings: servings.default(null),
     }),
     (user, input) => {
-      if (!viewable(input.recipeId, user.id, isAdmin(user)))
-        throw new OperationError("Recipe not found", 404);
+      requireFound(
+        viewable(input.recipeId, user.id, isAdmin(user)),
+        "Recipe not found"
+      );
       return { id: addPlan(user.id, input) };
     },
     201
@@ -268,18 +277,10 @@ export const operations = [
     "/plan/:id",
     "reschedule_meal",
     "Change the day, slot or servings of a plan entry by entry ID.",
-    ["plan:write"],
-    z.object({
-      id,
-      day: isoDay.optional(),
-      slot: slot.optional(),
-      servings: servings.optional(),
-    }),
+    patchSchema({ day: isoDay, slot, servings }),
     (user, { id, ...patch }) => {
-      if (!Object.keys(patch).length)
-        throw new OperationError("Nothing to change");
-      if (!updatePlan(user.id, id, patch))
-        throw new OperationError("Plan entry not found", 404);
+      assertPatch(patch);
+      requireFound(updatePlan(user.id, id, patch), "Plan entry not found");
       return null;
     }
   ),
@@ -288,11 +289,9 @@ export const operations = [
     "/plan/:id",
     "remove_meal",
     "Remove a plan entry by entry ID, keeping its recipe.",
-    ["plan:write"],
     byId,
     (user, { id }) => {
-      if (!removePlan(user.id, id))
-        throw new OperationError("Plan entry not found", 404);
+      requireFound(removePlan(user.id, id), "Plan entry not found");
       return null;
     }
   ),
@@ -301,7 +300,6 @@ export const operations = [
     "/shopping",
     "get_shopping_list",
     "Read shopping list items.",
-    ["shopping:read"],
     empty,
     (user) => listShopping(user.id)
   ),
@@ -310,11 +308,10 @@ export const operations = [
     "/shopping",
     "add_shopping_item",
     "Add an item to the shopping list, merging compatible amounts.",
-    ["shopping:write"],
     line,
-    (user, item) => {
+    (user, item, canRead) => {
       mergeLines(user.id, [item]);
-      return listShopping(user.id);
+      return canRead ? listShopping(user.id) : null;
     },
     201
   ),
@@ -323,17 +320,11 @@ export const operations = [
     "/shopping/:id",
     "update_shopping_item",
     "Change or check off a shopping item.",
-    ["shopping:write"],
-    z
-      .strictObject({ ...fields, checked: z.boolean() })
-      .partial()
-      .extend({ id }),
-    (user, { id, ...patch }) => {
-      if (!Object.keys(patch).length)
-        throw new OperationError("Nothing to change");
-      if (!updateItem(user.id, id, patch))
-        throw new OperationError("Item not found", 404);
-      return listShopping(user.id);
+    patchSchema({ ...fields, checked: z.boolean() }),
+    (user, { id, ...patch }, canRead) => {
+      assertPatch(patch);
+      requireFound(updateItem(user.id, id, patch), "Item not found");
+      return canRead ? listShopping(user.id) : null;
     }
   ),
   operation(
@@ -341,12 +332,10 @@ export const operations = [
     "/shopping/:id",
     "remove_shopping_item",
     "Remove an item from the shopping list.",
-    ["shopping:write"],
     byId,
-    (user, { id }) => {
-      if (!removeItem(user.id, id))
-        throw new OperationError("Item not found", 404);
-      return listShopping(user.id);
+    (user, { id }, canRead) => {
+      requireFound(removeItem(user.id, id), "Item not found");
+      return canRead ? listShopping(user.id) : null;
     }
   ),
   operation(
@@ -354,11 +343,12 @@ export const operations = [
     "/shopping/missing",
     "add_missing_ingredients",
     "Add ingredients missing from the pantry for a recipe at its original servings.",
-    ["shopping:write", "recipes:read", "pantry:read"],
     z.object({ recipeId: id, measure }),
-    (user, input) => {
-      const recipe = getRecipe(input.recipeId, user.id, isAdmin(user));
-      if (!recipe) throw new OperationError("Recipe not found", 404);
+    (user, input, canRead) => {
+      const recipe = requireFound(
+        getRecipe(input.recipeId, user.id, isAdmin(user)),
+        "Recipe not found"
+      );
       const missing = missingFor(user.id, recipe);
       const lines = recipeLines(recipe, recipe.servings, input.measure).filter(
         (_, index) => missing.has(recipe.ingredients[index]?.name ?? "")
@@ -366,28 +356,34 @@ export const operations = [
       if (!lines.length)
         throw new OperationError("You already have everything for this one");
       mergeLines(user.id, lines);
-      return { added: lines.length, shopping: listShopping(user.id) };
+      return canRead
+        ? { added: lines.length, shopping: listShopping(user.id) }
+        : null;
     }
   ),
 ];
 
 export function registerOperations(api: Api) {
   for (const op of operations) {
+    const hasBody = op.method === "POST" || op.method === "PATCH";
+    const hasParams = op.path.includes(":");
     api.on(op.method, op.path, async (c) => {
       const scopes = c.get("scopes");
       if (scopes && !op.allowed(scopes))
         return c.json({ error: "Insufficient permissions" }, 403);
-      const input =
-        op.method === "GET"
+      const input = hasBody
+        ? await readJson(c.req.raw)
+        : op.method === "GET"
           ? c.req.query()
-          : op.method === "DELETE"
-            ? {}
-            : await readJson(c.req.raw);
-      if (!input || typeof input !== "object" || Array.isArray(input))
+          : {};
+      if (
+        hasBody &&
+        (!input || typeof input !== "object" || Array.isArray(input))
+      )
         return c.json({ error: "Expected a JSON object" }, 400);
       const result = op.execute(
         c.get("user"),
-        { ...input, ...c.req.param() },
+        hasParams ? { ...input, ...c.req.param() } : input,
         scopes
       );
       return c.body(

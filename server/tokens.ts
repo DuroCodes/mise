@@ -1,17 +1,18 @@
 import { createHash, randomBytes } from "node:crypto";
 import { and, desc, eq } from "drizzle-orm";
-import { tokenInput } from "../src/shared/access-tokens";
+import { tokenInput, type TokenScope } from "../src/shared/access-tokens";
 import { readJson, type Api } from "./api";
 import { db } from "./db";
 import { accessTokens, user } from "./db/schema";
 
-export { tokenScopes } from "../src/shared/access-tokens";
-
+const bearerPattern = /^Bearer (mise_[A-Za-z0-9_-]{43})$/i;
 const digest = (token: string) =>
   createHash("sha256").update(token).digest("hex");
 
-export const authenticateToken = (rawToken: string) => {
-  if (!/^mise_[A-Za-z0-9_-]{43}$/.test(rawToken)) return null;
+// pats never inherit admin recipe visibility
+export const bearerToken = (header: string | undefined) => {
+  const raw = header && bearerPattern.exec(header)?.[1];
+  if (!raw?.startsWith("mise_")) return null;
 
   const row = db
     .select({
@@ -23,26 +24,28 @@ export const authenticateToken = (rawToken: string) => {
         id: user.id,
         name: user.name,
         email: user.email,
-        role: user.role,
       },
     })
     .from(accessTokens)
     .innerJoin(user, eq(accessTokens.userId, user.id))
-    .where(eq(accessTokens.digest, digest(rawToken)))
+    .where(eq(accessTokens.digest, digest(raw)))
     .get();
-  const now = new Date();
 
-  if (!row || (row.expiresAt && row.expiresAt <= now)) return null;
+  const now = Date.now();
+  if (!row || (row.expiresAt && row.expiresAt.getTime() <= now)) return null;
 
   // throttle lastUsedAt writes; agents call often
-  if (!row.lastUsedAt || now.getTime() - row.lastUsedAt.getTime() >= 60_000) {
+  if (!row.lastUsedAt || now - row.lastUsedAt.getTime() >= 60_000) {
     db.update(accessTokens)
-      .set({ lastUsedAt: now })
+      .set({ lastUsedAt: new Date(now) })
       .where(eq(accessTokens.id, row.id))
       .run();
   }
 
-  return { user: row.owner, scopes: row.scopes };
+  return {
+    user: { ...row.owner, role: "member" as const },
+    scopes: new Set<TokenScope>(row.scopes),
+  };
 };
 
 export const registerTokens = (api: Api) => {
@@ -77,7 +80,7 @@ export const registerTokens = (api: Api) => {
       );
     const { name, scopes, expiresInDays } = parsed.data;
     const token = "mise_" + randomBytes(32).toString("base64url");
-    const now = new Date();
+    const now = Date.now();
     db.insert(accessTokens)
       .values({
         id: crypto.randomUUID(),
@@ -85,11 +88,11 @@ export const registerTokens = (api: Api) => {
         name,
         digest: digest(token),
         scopes: [...new Set(scopes)],
-        createdAt: now,
+        createdAt: new Date(now),
         expiresAt:
           expiresInDays === null
             ? null
-            : new Date(now.getTime() + expiresInDays * 86_400_000),
+            : new Date(now + expiresInDays * 86_400_000),
       })
       .run();
     return c.json({ token }, 201);
@@ -109,14 +112,4 @@ export const registerTokens = (api: Api) => {
     if (!deleted) return c.json({ error: "Token not found" }, 404);
     return c.json(null);
   });
-};
-
-// pats never inherit admin recipe visibility
-export const bearerToken = (header: string) => {
-  const raw = /^Bearer (\S+)$/i.exec(header)?.[1];
-  const token = raw && authenticateToken(raw);
-
-  if (!token) return null;
-
-  return { ...token, user: { ...token.user, role: "member" } };
 };

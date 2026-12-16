@@ -28,18 +28,11 @@ import {
   revokeAccessToken,
   type AccessToken,
 } from "@/lib/api";
-import { tokenScopes, type TokenInput } from "@/shared/access-tokens";
-
-const scopeLabels: Record<TokenInput["scopes"][number], string> = {
-  "recipes:read": "Read recipes",
-  "recipes:write": "Create recipes",
-  "pantry:read": "Read pantry",
-  "pantry:write": "Manage pantry",
-  "plan:read": "Read meal plan",
-  "plan:write": "Manage meal plan",
-  "shopping:read": "Read shopping list",
-  "shopping:write": "Manage shopping list",
-};
+import {
+  scopeLabels,
+  tokenScopes,
+  type TokenScope,
+} from "@/shared/access-tokens";
 
 function CopyField({ label, value }: { label: string; value: string }) {
   const copy = async () => {
@@ -72,7 +65,14 @@ function CreateToken({ onCreated }: { onCreated: () => void }) {
   const [pending, setPending] = useState(false);
   const [secret, setSecret] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [scopes, setScopes] = useState<TokenInput["scopes"]>([]);
+  const [scopes, setScopes] = useState<TokenScope[]>([]);
+
+  const toggleScope = (scope: TokenScope) =>
+    setScopes((current) =>
+      current.includes(scope)
+        ? current.filter((entry) => entry !== scope)
+        : [...current, scope]
+    );
 
   const create = async (event: SubmitEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -171,13 +171,7 @@ function CreateToken({ onCreated }: { onCreated: () => void }) {
                       type="checkbox"
                       className="size-4 shrink-0 accent-primary"
                       checked={scopes.includes(scope)}
-                      onChange={(event) =>
-                        setScopes(
-                          event.target.checked
-                            ? [...scopes, scope]
-                            : scopes.filter((entry) => entry !== scope)
-                        )
-                      }
+                      onChange={() => toggleScope(scope)}
                     />
                     {scopeLabels[scope]}
                   </label>
@@ -206,13 +200,14 @@ const date = (value: string) => new Date(value).toLocaleDateString();
 
 function TokenRow({
   token,
+  now,
   onRevoked,
 }: {
   token: AccessToken;
+  now: number;
   onRevoked: () => void;
 }) {
   const [pending, setPending] = useState(false);
-  const [now] = useState(() => Date.now());
   const revoke = async () => {
     setPending(true);
     const result = await revokeAccessToken(token.id);
@@ -275,6 +270,7 @@ export function AccessTokens() {
   const [tokens, setTokens] = useState<AccessToken[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [version, setVersion] = useState(0);
+  const [now] = useState(Date.now);
   const refresh = () => setVersion((v) => v + 1);
 
   useEffect(() => {
@@ -305,12 +301,12 @@ export function AccessTokens() {
         <TokenRow
           key={token.id}
           token={token}
-          onRevoked={() => {
+          now={now}
+          onRevoked={() =>
             setTokens((current) =>
               current.filter((entry) => entry.id !== token.id)
-            );
-            refresh();
-          }}
+            )
+          }
         />
       ))}
       {error && (

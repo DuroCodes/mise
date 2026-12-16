@@ -6,9 +6,9 @@ import {
   type Tool,
 } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
+import type { Recipe } from "../src/shared/recipe";
 import { operations, redactSecrets } from "./operations";
 import { bearerToken } from "./tokens";
-import type { Recipe } from "../src/shared/recipe";
 
 const tools = operations.map((op) => ({
   op,
@@ -26,6 +26,10 @@ const tools = operations.map((op) => ({
     },
   },
 }));
+
+const toolByName = new Map<string, (typeof operations)[number]>(
+  operations.map((op) => [op.name, op])
+);
 
 function summarize(body: unknown) {
   const recipes = body as Recipe[];
@@ -46,10 +50,12 @@ function summarize(body: unknown) {
 
 export async function handleMcp(request: Request) {
   const origin = request.headers.get("Origin");
-  const expected = process.env.BETTER_AUTH_URL || request.url;
-  if (origin && origin !== new URL(expected).origin)
+  if (
+    origin &&
+    origin !== new URL(process.env.BETTER_AUTH_URL || request.url).origin
+  )
     return new Response(null, { status: 403 });
-  const token = bearerToken(request.headers.get("Authorization") ?? "");
+  const token = bearerToken(request.headers.get("Authorization") ?? undefined);
   if (!token)
     return new Response(null, {
       status: 401,
@@ -58,17 +64,18 @@ export async function handleMcp(request: Request) {
   if (request.method !== "POST")
     return new Response(null, { status: 405, headers: { Allow: "POST" } });
 
-  const available = tools.filter(({ op }) => op.allowed(token.scopes));
   const server = new Server(
     { name: "mise", version: "1.0.0" },
     { capabilities: { tools: {} } }
   );
   server.setRequestHandler(ListToolsRequestSchema, async () => ({
-    tools: available.map((t) => t.definition),
+    tools: tools.flatMap((t) =>
+      t.op.allowed(token.scopes) ? [t.definition] : []
+    ),
   }));
   server.setRequestHandler(CallToolRequestSchema, async ({ params }) => {
-    const op = available.find((t) => t.op.name === params.name)?.op;
-    if (!op)
+    const op = toolByName.get(params.name);
+    if (!op?.allowed(token.scopes))
       return {
         isError: true,
         content: [{ type: "text", text: "Tool unavailable" }],

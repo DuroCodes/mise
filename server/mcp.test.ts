@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
-import { tokenScopes } from "../src/shared/access-tokens";
+import { tokenScopes, toolScopes } from "../src/shared/access-tokens";
 
 test("scoped REST and MCP access share validation, ownership and revocation", async () => {
   // separate process so the module-level db never touches app data
@@ -51,16 +51,18 @@ test("scoped REST and MCP access share validation, ownership and revocation", as
         },
         body: body ? JSON.stringify(body) : undefined,
       });
+    const cookies = (response: Response) =>
+      response.headers
+        .getSetCookie()
+        .map((s) => s.split(";")[0])
+        .join("; ");
     const signup = await request("/api/auth/sign-up/email", "", {
       name: "Test",
       email: "test@example.com",
       password: "test-password",
     });
     expect(signup.status).toBe(200);
-    const cookie = signup.headers
-      .getSetCookie()
-      .map((s) => s.split(";")[0])
-      .join("; ");
+    const cookie = cookies(signup);
     const issue = async (scopes: readonly string[]) => {
       const response = await request("/api/tokens", cookie, {
         name: "Test",
@@ -85,10 +87,7 @@ test("scoped REST and MCP access share validation, ownership and revocation", as
     };
     expect((await request("/api/users", cookie, member)).status).toBe(201);
     const signin = await request("/api/auth/sign-in/email", "", member);
-    const other = signin.headers
-      .getSetCookie()
-      .map((s) => s.split(";")[0])
-      .join("; ");
+    const other = cookies(signin);
     expect(await (await request("/api/tokens", other)).json()).toEqual([]);
     const privateRecipe = (await (
       await request("/api/recipes", other, { title: "Member private recipe" })
@@ -111,6 +110,18 @@ test("scoped REST and MCP access share validation, ownership and revocation", as
     expect((await request("/api/users", token)).status).toBe(403);
     expect((await request("/api/pantry", writer)).status).toBe(403);
     expect((await request("/mcp", cookie)).status).toBe(401);
+    expect((await request("/mcp", token)).status).toBe(405);
+    expect(
+      (
+        await fetch(new URL("/mcp", base), {
+          method: "POST",
+          headers: {
+            Authorization: "Bearer " + token,
+            Origin: "https://evil.example",
+          },
+        })
+      ).status
+    ).toBe(403);
     expect(
       await (
         await request("/api/pantry", writer, {
@@ -138,9 +149,8 @@ test("scoped REST and MCP access share validation, ownership and revocation", as
     );
     await restricted.close();
     await connect(client, token);
-    expect((await client.listTools()).tools.map((t) => t.name)).toContain(
-      "schedule_meal"
-    );
+    const listedTools = (await client.listTools()).tools.map((t) => t.name);
+    expect(listedTools).toEqual(Object.keys(toolScopes));
     const call = async (name: string, args: Record<string, unknown> = {}) => {
       const result = await client.callTool({ name, arguments: args });
       expect(result.isError).toBeFalsy();
@@ -159,6 +169,12 @@ test("scoped REST and MCP access share validation, ownership and revocation", as
     });
     expect(recipe.visibility).toBe("private");
     expect(recipe).not.toHaveProperty("shareToken");
+    const found = await call("search_recipes", { query: "bowl" });
+    expect(found).toMatchObject({
+      results: [{ id: recipe.id, title: "Rice bowl" }],
+      remaining: 0,
+    });
+    expect(found.results[0]).not.toHaveProperty("shareToken");
     const day = "2027-01-19";
     const meal = { day, slot: "dinner", recipeId: recipe.id };
     expect(
@@ -174,6 +190,14 @@ test("scoped REST and MCP access share validation, ownership and revocation", as
         .status
     ).toBe(400);
     const { id } = await call("schedule_meal", meal);
+    expect(
+      (
+        await client.callTool({
+          name: "reschedule_meal",
+          arguments: { id, bogus: true },
+        })
+      ).isError
+    ).toBe(true);
     expect(await call("get_meal_plan", { from: day, to: day })).toMatchObject([
       { id, title: recipe.title },
     ]);

@@ -1,4 +1,4 @@
-import type { ApiEnv } from "./api";
+import { readJson, type ApiEnv } from "./api";
 import { bearerToken, registerTokens } from "./tokens";
 import { registerOperations } from "./operations";
 import { handleMcp } from "./mcp";
@@ -56,17 +56,13 @@ const accountInput = z.object({
   password: z.string().min(8).max(128),
 });
 
-const readJson = async (request: Request) => {
-  try {
-    return await request.json();
-  } catch {
-    return null;
-  }
-};
-
 const api = new Hono<ApiEnv>();
 
 const megabytes = (count: number) => count * 1024 * 1024;
+const oneMbLimit = bodyLimit({
+  maxSize: megabytes(1),
+  onError: (context) => context.json({ error: "That is too large" }, 413),
+});
 
 const bodyCap = (path: string) => {
   if (path === "/api/admin/restore") return megabytes(512);
@@ -80,13 +76,13 @@ const bodyCap = (path: string) => {
 
 api.use("*", (c, next) =>
   bodyLimit({
-    maxSize: bodyCap(new URL(c.req.url).pathname),
+    maxSize: bodyCap(c.req.path),
     onError: (context) => context.json({ error: "That is too large" }, 413),
   })(c, next)
 );
 
 api.use("*", async (c, next) => {
-  const path = new URL(c.req.url).pathname;
+  const path = c.req.path;
   if (
     path === "/api/health" ||
     path === "/api/setup" ||
@@ -361,18 +357,10 @@ api.delete("/uploads", async (c) => {
 
 registerRoutes(api);
 
-app.use(
-  "/api/auth/*",
-  bodyLimit({
-    maxSize: megabytes(1),
-    onError: (context) => context.json({ error: "That is too large" }, 413),
-  })
-);
+app.use("/api/auth/*", oneMbLimit);
 app.on(["GET", "POST"], "/api/auth/*", (c) => auth.handler(c.req.raw));
 app.route("/api", api);
-app.all("/mcp", bodyLimit({ maxSize: megabytes(1) }), (c) =>
-  handleMcp(c.req.raw)
-);
+app.all("/mcp", oneMbLimit, (c) => handleMcp(c.req.raw));
 app.use("/uploads/*", serveStatic({ root: dataDir }));
 
 /** public origin when sitting behind a reverse proxy (Cloudflare, Caddy, …). */
