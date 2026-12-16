@@ -6,7 +6,7 @@ import {
   WifiOffIcon,
 } from "lucide-react";
 import { motion } from "motion/react";
-import { NavLink } from "react-router";
+import { matchPath, NavLink, useLocation } from "react-router";
 import { ThemeToggle } from "@/components/theme-toggle";
 import { UnderlineNav } from "@/components/underline-nav";
 import { Button } from "@/components/ui/button";
@@ -136,44 +136,52 @@ function AppHeader({
 }
 
 function BottomNav() {
+  const { pathname } = useLocation();
+  const active = links.findIndex((l) =>
+    matchPath({ path: l.to, end: l.end }, pathname)
+  );
+
   return (
     <nav
       aria-label="Main"
       className="fixed inset-x-0 bottom-0 z-40 border-t bg-background pb-[max(0.5rem,calc(env(safe-area-inset-bottom)-0.5rem))] sm:hidden print:hidden"
     >
-      <ul className="grid grid-cols-5">
-        {links.map((link) => (
-          <li key={link.to}>
-            <NavLink
-              to={link.to}
-              end={link.end}
-              aria-label={link.label}
-              className={({ isActive }) =>
-                cn(
-                  "group relative flex h-11 items-center justify-center transition-colors outline-none focus-visible:bg-muted",
-                  isActive ? "text-foreground" : "text-muted-foreground"
-                )
-              }
-            >
-              {({ isActive }) => (
-                <>
-                  {isActive && (
-                    <motion.span
-                      layoutId="bottom-tab"
-                      transition={slide}
-                      className="absolute inset-x-3 inset-y-1.5 rounded-full bg-muted"
-                    />
-                  )}
-                  <link.icon
-                    className="relative size-5 transition-transform duration-150 ease-out group-active:scale-90 motion-reduce:transition-none"
-                    aria-hidden="true"
-                  />
-                </>
-              )}
-            </NavLink>
-          </li>
-        ))}
-      </ul>
+      <div className="relative">
+        {active !== -1 && (
+          <motion.span
+            aria-hidden
+            initial={false}
+            animate={{ x: `${active * 100}%` }}
+            transition={slide}
+            style={{ width: `${100 / links.length}%` }}
+            className="pointer-events-none absolute inset-y-0 left-0 px-3 py-1.5"
+          >
+            <span className="block size-full rounded-full bg-muted" />
+          </motion.span>
+        )}
+        <ul className="relative grid grid-cols-5">
+          {links.map((link) => (
+            <li key={link.to}>
+              <NavLink
+                to={link.to}
+                end={link.end}
+                aria-label={link.label}
+                className={({ isActive }) =>
+                  cn(
+                    "group relative flex h-11 items-center justify-center transition-colors outline-none focus-visible:bg-muted",
+                    isActive ? "text-foreground" : "text-muted-foreground"
+                  )
+                }
+              >
+                <link.icon
+                  className="relative size-5 transition-transform duration-150 ease-out group-active:scale-90 motion-reduce:transition-none"
+                  aria-hidden="true"
+                />
+              </NavLink>
+            </li>
+          ))}
+        </ul>
+      </div>
     </nav>
   );
 }
