@@ -1,4 +1,4 @@
-import { and, asc, eq } from "drizzle-orm";
+import { and, asc, count, eq } from "drizzle-orm";
 import { covers, isStaple, rankRecipes } from "../src/shared/pantry";
 import { combineQuantities, itemKey } from "../src/shared/shopping";
 import { db, listRecipes } from "./db";
@@ -20,6 +20,13 @@ const toItem = (row: typeof pantryItems.$inferSelect) => ({
   note: row.note,
   expiresOn: row.expiresOn,
 });
+
+export const countPantry = (userId: string) =>
+  db
+    .select({ total: count() })
+    .from(pantryItems)
+    .where(eq(pantryItems.userId, userId))
+    .get()?.total ?? 0;
 
 export const listPantry = (userId: string) =>
   db

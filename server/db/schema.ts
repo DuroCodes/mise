@@ -7,6 +7,7 @@ import {
   text,
   uniqueIndex,
 } from "drizzle-orm/sqlite-core";
+import type { TokenScope } from "../../src/shared/access-tokens";
 
 export const recipes = sqliteTable(
   "recipes",
@@ -388,3 +389,23 @@ export const userSettings = sqliteTable("user_settings", {
     .references(() => user.id, { onDelete: "cascade" }),
   aiEnabled: integer("ai_enabled", { mode: "boolean" }).notNull().default(true),
 });
+
+export const accessTokens = sqliteTable(
+  "access_tokens",
+  {
+    id: text("id").primaryKey(),
+    userId: text("user_id")
+      .notNull()
+      .references(() => user.id, { onDelete: "cascade" }),
+    name: text("name").notNull(),
+    digest: text("digest").notNull(),
+    scopes: text("scopes", { mode: "json" }).$type<TokenScope[]>().notNull(),
+    createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull(),
+    lastUsedAt: integer("last_used_at", { mode: "timestamp_ms" }),
+    expiresAt: integer("expires_at", { mode: "timestamp_ms" }),
+  },
+  (table) => [
+    uniqueIndex("access_tokens_digest_unique").on(table.digest),
+    index("access_tokens_user_idx").on(table.userId),
+  ]
+);

@@ -54,14 +54,12 @@ export const whisperStatus = () => {
   };
 };
 
-export type WhisperResult =
-  { ok: true; value: string } | { ok: false; error: string };
-
 export const transcribeFile = async (path: string) => {
   const setup = whisperSetup();
+
   if (!setup)
     return {
-      ok: false,
+      ok: false as const,
       error:
         "Set MISE_WHISPER_API_KEY and MISE_WHISPER_MODEL (e.g. groq:whisper-large-v3-turbo)",
     };
@@ -69,6 +67,7 @@ export const transcribeFile = async (path: string) => {
   const bytes = await readFile(path);
   const name = path.split("/").pop() || "media.mp4";
   const form = new FormData();
+
   form.append("file", new Blob([new Uint8Array(bytes)]), name);
   form.append("model", setup.model);
 
@@ -84,27 +83,32 @@ export const transcribeFile = async (path: string) => {
     );
 
     if (response.status === 401 || response.status === 403)
-      return { ok: false, error: "The Whisper API key was rejected" };
+      return { ok: false as const, error: "The Whisper API key was rejected" };
 
     if (response.status === 429)
       return {
-        ok: false,
+        ok: false as const,
         error: "Whisper is rate-limited. Try again in a minute.",
       };
 
     if (!response.ok) {
       const detail = (await response.text()).slice(0, 200);
+
       console.error("whisper failed", response.status, detail);
-      return { ok: false, error: "Could not transcribe that audio" };
+
+      return { ok: false as const, error: "Could not transcribe that audio" };
     }
 
     const body = (await response.json()) as { text?: unknown };
     const text = typeof body.text === "string" ? body.text.trim() : "";
-    if (!text) return { ok: false, error: "No speech found in that video" };
 
-    return { ok: true, value: text };
+    if (!text)
+      return { ok: false as const, error: "No speech found in that video" };
+
+    return { ok: true as const, value: text };
   } catch (error) {
     console.error(error);
-    return { ok: false, error: "Could not reach the Whisper API" };
+
+    return { ok: false as const, error: "Could not reach the Whisper API" };
   }
 };

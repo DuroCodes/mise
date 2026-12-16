@@ -326,13 +326,12 @@ export const scrubModelText = (value: string) =>
 
 const clean = (value: string, max: number) => clip(scrubModelText(value), max);
 
-/**
- * models sometimes camelCase a prompt line into a fake step
- * (e.g. "Merge related chatter…" → "mergeRelatedChatterIntoOneStep").
- */
+// prompt advice camelCased into a fake step, e.g. mergeRelatedChatterIntoOneStep
 export const isModelMetaStep = (text: string) => {
   const t = text.trim();
+
   if (!t || /\s/.test(t)) return false;
+
   return /^[a-z]+(?:[A-Z][a-zA-Z0-9]*){2,}$/.test(t);
 };
 
@@ -1128,7 +1127,7 @@ export const planMeals = async (input: {
   notes: string;
 }) => {
   if (!aiEnabled())
-    return { ok: false, error: "AI is not set up on this server" };
+    return { ok: false as const, error: "AI is not set up on this server" };
 
   const chosen = plannerRecipes(input.recipes);
   const keys = new Map(chosen.map((r, i) => [`r${i + 1}`, r.id]));
@@ -1166,18 +1165,22 @@ export const planMeals = async (input: {
 
   try {
     const output = await objectFrom(mealPlanOutput, planPrompt, content);
+
     if (!output)
-      return { ok: false, error: "The model's answer could not be read" };
+      return {
+        ok: false as const,
+        error: "The model's answer could not be read",
+      };
 
     const plan = toMealPlan(output, keys, wanted);
 
     if (!plan.meals.length)
       return {
-        ok: false,
+        ok: false as const,
         error: "Couldn't find recipes that fit. Try different meals or notes.",
       };
 
-    return { ok: true, value: plan };
+    return { ok: true as const, value: plan };
   } catch (error) {
     return failure(error);
   }

@@ -1,3 +1,4 @@
+import { tokenScopes, type TokenInput } from "@/shared/access-tokens";
 import { z } from "zod";
 import { Err, Ok } from "@/lib/result";
 import { zodFetch } from "@/lib/zod-fetch";
@@ -927,3 +928,36 @@ export const askAi = (recipeId: string, question: string) =>
     "/api/ai/ask",
     { method: "POST", ...json({ recipeId, question }) }
   );
+
+const accessTokenSchema = z.object({
+  id: z.string(),
+  name: z.string(),
+  scopes: z.array(z.enum(tokenScopes)),
+  createdAt: z.string(),
+  lastUsedAt: z.string().nullable(),
+  expiresAt: z.string().nullable(),
+});
+export type AccessToken = z.infer<typeof accessTokenSchema>;
+
+export const listAccessTokens = () =>
+  zodFetch(
+    z.array(accessTokenSchema),
+    "Could not load access tokens",
+    "/api/tokens"
+  );
+
+export const createAccessToken = (input: TokenInput) =>
+  zodFetch(
+    z.object({ token: z.string() }),
+    "Could not create token",
+    "/api/tokens",
+    {
+      method: "POST",
+      ...json(input),
+    }
+  );
+
+export const revokeAccessToken = (id: string) =>
+  zodFetch(z.null(), "Could not revoke token", `/api/tokens/${id}`, {
+    method: "DELETE",
+  });

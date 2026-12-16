@@ -13,7 +13,7 @@ bun install
 bun dev
 ```
 
-open [localhost:5173](http://localhost:5173). the api listens on port 3001, and vite proxies `/api` and `/uploads` to it.
+open [localhost:5173](http://localhost:5173). the api listens on port 3001, and vite proxies `/api`, `/mcp`, and `/uploads` to it.
 
 vite binds on your lan as well — use the network url it prints (for example `http://192.168.x.x:5173`) to try the ui from a phone on the same wifi. that is plain http, so safari will not offer "add to home screen" as a pwa; use an https deploy for install and push. for a one-off lan host, set `BETTER_AUTH_URL` to that origin.
 
@@ -60,6 +60,43 @@ set `BETTER_AUTH_URL` to the public origin, such as `https://mise.example.com`, 
 - **share to mise** (android): share a recipe link from any app to import it.
 - **notifications**: timers that ring with the phone locked, a 9am "use soon" heads-up for expiring pantry items, and a 6pm note about tomorrow's meals. turn them on per device in settings. on iphone, install mise first.
 - **ai (optional)**: turn pasted text or a photo of a recipe card into a recipe, ask about substitutions, find new recipes from your pantry, and add to the pantry from a photo of a receipt or your fridge. off unless an api key is set. [groq](https://console.groq.com) has a pretty generous free tier for both chat models (set `MISE_AI_MODEL` like `openai:…` with `MISE_AI_BASE_URL=https://api.groq.com/openai/v1`) and Whisper for reels (`MISE_WHISPER_MODEL=groq:whisper-large-v3-turbo`).
+- **mcp server & api**: connect your own assistant at `/mcp` (or call `/api` directly) with scoped access tokens you can revoke anytime. no ai key needed.
+
+## mcp
+
+mise includes a streamable http mcp server at `/mcp`. no ai key or second container needed.
+
+1. open **settings → integrations** and create an access token. pick a name, an expiry, and only the permissions you want (for dinner ideas, start with read recipes, read pantry, and read meal plan).
+2. copy the token before closing the dialog — mise only stores a hash and won't show it again.
+3. in your mcp client, paste the server url from settings and set the token as a bearer token. clients that require oauth aren't supported yet.
+4. ask something like "what can i make with things expiring this week?"
+
+### notes
+
+use https outside localhost. if mise sits behind a reverse proxy, forward the `Authorization` header and set `BETTER_AUTH_URL` to your public origin.
+
+manage permissions allow adding, editing, and deleting items. recipe writes only create new private recipes, and tokens never grant admin privileges or token management. revoke a token in settings at any time to cut off access.
+
+### rest api
+
+you can also use the same bearer token with the api:
+
+```bash
+curl -H "Authorization: Bearer $MISE_TOKEN" https://mise.example.com/api/pantry
+```
+
+| permission       | endpoints under `/api`                                           |
+| ---------------- | ---------------------------------------------------------------- |
+| `recipes:read`   | `GET /recipes`, `GET /recipes/:id`                               |
+| `recipes:write`  | `POST /recipes`                                                  |
+| `pantry:read`    | `GET /pantry`                                                    |
+| `pantry:write`   | `POST /pantry`, `POST /pantry/batch`, `PATCH/DELETE /pantry/:id` |
+| `plan:read`      | `GET /plan?from=YYYY-MM-DD&to=YYYY-MM-DD`                        |
+| `plan:write`     | `POST /plan`, `PATCH/DELETE /plan/:id`                           |
+| `shopping:read`  | `GET /shopping`                                                  |
+| `shopping:write` | `POST /shopping`, `PATCH/DELETE /shopping/:id`                   |
+
+`GET /pantry/suggestions` needs both `pantry:read` and `recipes:read`. `POST /shopping/missing` also needs `shopping:write`.
 
 ## settings
 
