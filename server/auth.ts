@@ -1,7 +1,10 @@
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { mcp } from "@better-auth/mcp";
 import { betterAuth } from "better-auth";
 import { drizzleAdapter } from "better-auth/adapters/drizzle";
 import { APIError } from "better-auth/api";
+import { jwt } from "better-auth/plugins";
+import { tokenScopes } from "../src/shared/access-tokens";
 import { countUsers, dataDir, db } from "./db";
 import * as schema from "./db/schema";
 
@@ -15,6 +18,40 @@ const secret = () => {
   writeFileSync(secretFile, generated, { mode: 0o600 });
   return generated;
 };
+
+const isLoopback = (hostname: string) =>
+  hostname === "localhost" ||
+  hostname === "127.0.0.1" ||
+  hostname === "::1" ||
+  hostname === "[::1]";
+
+const defaultOrigin =
+  process.env.NODE_ENV === "production"
+    ? `http://localhost:${process.env.PORT ?? 3000}`
+    : "http://localhost:5173";
+
+export const authOrigin = (() => {
+  const raw = process.env.BETTER_AUTH_URL?.trim();
+  if (!raw) return defaultOrigin;
+  try {
+    return new URL(raw).origin;
+  } catch {
+    return defaultOrigin;
+  }
+})();
+
+export const mcpResource = (() => {
+  const url = new URL(authOrigin);
+  if (url.protocol === "https:" || isLoopback(url.hostname))
+    return `${url.origin}/mcp`;
+  return `http://localhost:${process.env.PORT ?? 3000}/mcp`;
+})();
+
+export const oauthScopes = [
+  "openid",
+  "offline_access",
+  ...tokenScopes,
+] as const;
 
 const trustedOrigins = [
   "http://localhost:5173",
@@ -40,7 +77,10 @@ export const withSignup = async <T>(run: () => Promise<T>) => {
   }
 };
 
+const testMode = process.env.NODE_ENV === "test";
+
 export const auth = betterAuth({
+  baseURL: authOrigin,
   secret: secret(),
   trustedOrigins,
   database: drizzleAdapter(db, {
@@ -48,6 +88,46 @@ export const auth = betterAuth({
     schema,
     camelCase: true,
   }),
+  plugins: [
+    jwt({
+      jwt: {
+        issuer: authOrigin,
+      },
+    }),
+    mcp({
+      loginPage: "/login",
+      consentPage: "/oauth/consent",
+      resource: mcpResource,
+      scopes: [...oauthScopes],
+      grantTypes: ["authorization_code", "refresh_token"],
+      allowDynamicClientRegistration: true,
+      allowUnauthenticatedClientRegistration: true,
+      clientRegistrationDefaultScopes: [...oauthScopes],
+      resourcePrivileges: ({ user }) => user?.role === "admin",
+      clientPrivileges: ({ user, action }) =>
+        action === "configure-client-credentials-scopes"
+          ? false
+          : Boolean(user),
+      ...(process.env.NODE_ENV !== "production"
+        ? {
+            allowInsecureRedirectUri: (url) => isLoopback(url.hostname),
+          }
+        : {}),
+      ...(testMode
+        ? {
+            rateLimit: {
+              token: false,
+              authorize: false,
+              introspect: false,
+              revoke: false,
+              register: false,
+              rotateClientKeys: false,
+              userinfo: false,
+            },
+          }
+        : {}),
+    }),
+  ],
   emailAndPassword: {
     enabled: true,
     minPasswordLength: 8,

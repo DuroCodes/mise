@@ -961,3 +961,85 @@ export const revokeAccessToken = (id: string) =>
   zodFetch(z.null(), "Could not revoke token", `/api/tokens/${id}`, {
     method: "DELETE",
   });
+
+const oauthAppSchema = z.object({
+  id: z.string(),
+  clientId: z.string(),
+  name: z.string(),
+  uri: z.string().nullable(),
+  scopes: z.array(z.enum(tokenScopes)),
+  createdAt: z.string().nullable(),
+  updatedAt: z.string().nullable(),
+});
+export type OAuthApp = z.infer<typeof oauthAppSchema>;
+
+export const listOAuthApps = () =>
+  zodFetch(
+    z.array(oauthAppSchema),
+    "Could not load connected apps",
+    "/api/oauth/apps"
+  );
+
+export const revokeOAuthApp = (id: string) =>
+  zodFetch(
+    z.null(),
+    "Could not disconnect that app",
+    `/api/oauth/apps/${encodeURIComponent(id)}`,
+    { method: "DELETE" }
+  );
+
+const oauthAuthMethodSchema = z.enum([
+  "client_secret_basic",
+  "client_secret_post",
+  "none",
+]);
+export type OAuthAuthMethod = z.infer<typeof oauthAuthMethodSchema>;
+
+const oauthClientSchema = z.object({
+  id: z.string(),
+  clientId: z.string(),
+  name: z.string(),
+  redirectUris: z.array(z.string()),
+  authMethod: z.string(),
+  createdAt: z.string().nullable(),
+});
+export type OAuthClientRecord = z.infer<typeof oauthClientSchema>;
+
+const createdOAuthClientSchema = z.object({
+  clientId: z.string(),
+  clientSecret: z.string().nullable(),
+  name: z.string(),
+  redirectUris: z.array(z.string()),
+  authMethod: oauthAuthMethodSchema,
+});
+export type CreatedOAuthClient = z.infer<typeof createdOAuthClientSchema>;
+
+export const listOAuthClients = () =>
+  zodFetch(
+    z.array(oauthClientSchema),
+    "Could not load OAuth clients",
+    "/api/oauth/clients"
+  );
+
+export const createOAuthClient = (input: {
+  name: string;
+  redirectUri: string;
+  authMethod: OAuthAuthMethod;
+}) =>
+  zodFetch(
+    createdOAuthClientSchema,
+    "Could not register OAuth client",
+    "/api/oauth/clients",
+    {
+      method: "POST",
+      ...json(input),
+    }
+  );
+
+export const deleteOAuthClient = (clientId: string) =>
+  zodFetch(
+    z.null(),
+    "Could not remove OAuth client",
+    `/api/oauth/clients/${encodeURIComponent(clientId)}`,
+    { method: "DELETE" }
+  );

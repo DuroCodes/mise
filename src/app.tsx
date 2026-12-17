@@ -25,6 +25,7 @@ import { CookPage } from "@/pages/cook";
 import { EditorPage } from "@/pages/editor";
 import { LibraryPage } from "@/pages/library";
 import { NotFoundPage } from "@/pages/not-found";
+import { OAuthConsentPage } from "@/pages/oauth-consent";
 import { PantryPage } from "@/pages/pantry";
 import { PlanPage } from "@/pages/plan";
 import { ReceivePage } from "@/pages/receive";
@@ -187,6 +188,7 @@ function App() {
             <Routes>
               <Route path="/setup" element={<SetupPage />} />
               <Route path="/login" element={<LoginPage />} />
+              <Route path="/oauth/consent" element={<OAuthConsentPage />} />
               <Route path="/s/:token" element={<SharedPage />} />
               <Route path="/s/:token/cook" element={<SharedCookPage />} />
               <Route path="/invite/:token" element={<InvitePage />} />

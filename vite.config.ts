@@ -27,6 +27,7 @@ export default defineConfig({
   },
   server: {
     proxy: {
+      "/.well-known": "http://127.0.0.1:3001",
       "/mcp": "http://127.0.0.1:3001",
       // yt-dlp + whisper + chat can take a while for reels import
       "/api": {

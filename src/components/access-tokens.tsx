@@ -34,7 +34,7 @@ import {
   type TokenScope,
 } from "@/shared/access-tokens";
 
-function CopyField({ label, value }: { label: string; value: string }) {
+export function CopyField({ label, value }: { label: string; value: string }) {
   const copy = async () => {
     try {
       await navigator.clipboard.writeText(value);
@@ -287,16 +287,14 @@ export function AccessTokens() {
   }, [version]);
 
   return (
-    <>
-      <p className="text-sm text-muted-foreground">
-        Create a personal access token for each app that uses the Mise API. For
-        MCP assistants, use this server URL and choose bearer token
-        authentication.
-      </p>
-      <CopyField
-        label="MCP server URL"
-        value={`${window.location.origin}/mcp`}
-      />
+    <div className="space-y-3 border-t pt-4">
+      <div className="space-y-1">
+        <h3 className="text-sm font-medium">Personal access tokens</h3>
+        <p className="text-sm text-muted-foreground">
+          Use bearer tokens for CLI tools, scripts, MCP clients that prefer
+          static tokens, or direct calls to the Mise REST API.
+        </p>
+      </div>
       {tokens.map((token) => (
         <TokenRow
           key={token.id}
@@ -318,6 +316,6 @@ export function AccessTokens() {
         </div>
       )}
       <CreateToken onCreated={refresh} />
-    </>
+    </div>
   );
 }
