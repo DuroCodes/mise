@@ -153,7 +153,7 @@ self.addEventListener("fetch", (event) => {
   const path = url.pathname;
 
   if (request.mode === "navigate") {
-    if (path.startsWith("/api/")) return;
+    if (path.startsWith("/api/") || path.startsWith("/.well-known/")) return;
     event.respondWith(
       networkFirst(request, SHELL, "/").catch(
         () => new Response("Offline", { status: 503 })

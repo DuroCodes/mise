@@ -20,6 +20,7 @@ import { toast } from "sonner";
 import { cn } from "cn";
 import { InlineError } from "@/components/inline-error";
 import { AccessTokens } from "@/components/access-tokens";
+import { OAuthIntegrations } from "@/components/oauth-integrations";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -482,6 +483,7 @@ function SettingsPage() {
         icon={<PlugIcon className="size-4 text-brand" aria-hidden="true" />}
         title="Integrations"
       >
+        <OAuthIntegrations />
         <AccessTokens />
       </Section>
       <PasswordSection />

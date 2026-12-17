@@ -156,9 +156,14 @@ function LoginPage() {
   const [pending, setPending] = useState(false);
   const [params] = useSearchParams();
   const next = safeNext(params.get("next"));
+  const isOAuthFlow = Boolean(params.get("sig") && params.get("client_id"));
+  const forceReauth =
+    isOAuthFlow &&
+    (Boolean(params.get("prompt")?.split(" ").includes("login")) ||
+      params.has("max_age"));
   useTitle("Sign in · Mise");
 
-  if (session.data) return <Navigate to={next} replace />;
+  if (session.data && !forceReauth) return <Navigate to={next} replace />;
   if (gate === "setup") return <Navigate to="/setup" replace />;
 
   const submit = async (event: SubmitEvent<HTMLFormElement>) => {
@@ -172,11 +177,31 @@ function LoginPage() {
       setPending(false);
       return;
     }
+    const redirectUrl =
+      result.data &&
+      typeof result.data === "object" &&
+      "redirect" in result.data &&
+      result.data.redirect &&
+      "url" in result.data &&
+      typeof result.data.url === "string"
+        ? result.data.url
+        : null;
+    if (redirectUrl) {
+      window.location.assign(redirectUrl);
+      return;
+    }
     navigate(next, { replace: true });
   };
 
   return (
-    <AccountShell title="Sign in" lede="Recipes stay on this machine.">
+    <AccountShell
+      title="Sign in"
+      lede={
+        isOAuthFlow
+          ? "Sign in to continue connecting your app to Mise."
+          : "Recipes stay on this machine."
+      }
+    >
       <form onSubmit={submit} className="space-y-4" noValidate>
         <div className="space-y-2">
           <Label htmlFor="email">Email</Label>
@@ -371,4 +396,4 @@ function InvitePage() {
   );
 }
 
-export { InvitePage, LoginPage, SetupPage };
+export { AccountShell, InvitePage, LoginPage, SetupPage };

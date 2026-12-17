@@ -13,7 +13,7 @@ bun install
 bun dev
 ```
 
-open [localhost:5173](http://localhost:5173). the api listens on port 3001, and vite proxies `/api`, `/mcp`, and `/uploads` to it.
+open [localhost:5173](http://localhost:5173). the api listens on port 3001, and vite proxies `/.well-known`, `/api`, `/mcp`, and `/uploads` to it.
 
 vite binds on your lan as well — use the network url it prints (for example `http://192.168.x.x:5173`) to try the ui from a phone on the same wifi. that is plain http, so safari will not offer "add to home screen" as a pwa; use an https deploy for install and push. for a one-off lan host, set `BETTER_AUTH_URL` to that origin.
 
@@ -60,22 +60,31 @@ set `BETTER_AUTH_URL` to the public origin, such as `https://mise.example.com`, 
 - **share to mise** (android): share a recipe link from any app to import it.
 - **notifications**: timers that ring with the phone locked, a 9am "use soon" heads-up for expiring pantry items, and a 6pm note about tomorrow's meals. turn them on per device in settings. on iphone, install mise first.
 - **ai (optional)**: turn pasted text or a photo of a recipe card into a recipe, ask about substitutions, find new recipes from your pantry, and add to the pantry from a photo of a receipt or your fridge. off unless an api key is set. [groq](https://console.groq.com) has a pretty generous free tier for both chat models (set `MISE_AI_MODEL` like `openai:…` with `MISE_AI_BASE_URL=https://api.groq.com/openai/v1`) and Whisper for reels (`MISE_WHISPER_MODEL=groq:whisper-large-v3-turbo`).
-- **mcp server & api**: connect your own assistant at `/mcp` (or call `/api` directly) with scoped access tokens you can revoke anytime. no ai key needed.
+- **mcp server & api**: connect assistants at `/mcp` via standard OAuth 2.1 (Gemini, Claude.ai, ChatGPT, etc.) or scoped personal access tokens (also usable with `/api`) that you can revoke anytime. no ai key needed.
 
 ## mcp
 
-mise includes a streamable http mcp server at `/mcp`. no ai key or second container needed.
+mise includes a streamable http mcp server at `/mcp` with both **OAuth 2.1** (RFC 9728 / RFC 8414 discovery, PKCE, Dynamic Client Registration, and pre-registered OAuth clients) and **personal access tokens (PATs)**. no ai key or second container needed.
 
-1. open **settings → integrations** and create an access token. pick a name, an expiry, and only the permissions you want (for dinner ideas, start with read recipes, read pantry, and read meal plan).
+### oauth (gemini, claude.ai, chatgpt, etc.)
+
+1. paste your server url (`https://mise.example.com/mcp`, copied from **settings → integrations**) into your mcp client and choose OAuth authentication.
+2. clients that support Dynamic Client Registration connect automatically. if a client asks for a pre-registered Client ID and Secret, create one under **settings → integrations → OAuth clients**.
+3. sign in to mise when prompted, pick the permissions to grant, and approve.
+4. disconnect any OAuth app at any time from **settings → integrations → Connected OAuth apps**.
+
+### personal access tokens (cli, agents, rest api)
+
+1. open **settings → integrations** and create a personal access token. pick a name, an expiry, and only the permissions you want (for dinner ideas, start with read recipes, read pantry, and read meal plan).
 2. copy the token before closing the dialog — mise only stores a hash and won't show it again.
-3. in your mcp client, paste the server url from settings and set the token as a bearer token. clients that require oauth aren't supported yet.
+3. in your mcp client, paste the server url from settings and set the token as a bearer token.
 4. ask something like "what can i make with things expiring this week?"
 
 ### notes
 
-use https outside localhost. if mise sits behind a reverse proxy, forward the `Authorization` header and set `BETTER_AUTH_URL` to your public origin.
+use https outside localhost. if mise sits behind a reverse proxy, forward the `Authorization` header and set `BETTER_AUTH_URL` to your public origin (required for OAuth metadata discovery and token audience validation).
 
-manage permissions allow adding, editing, and deleting items. recipe writes only create new private recipes, and tokens never grant admin privileges or token management. revoke a token in settings at any time to cut off access.
+manage permissions allow adding, editing, and deleting items. recipe writes only create new private recipes, and neither OAuth tokens nor PATs ever grant admin privileges or token management. revoke a connected app or token in settings at any time to cut off access.
 
 ### rest api
 

@@ -1,5 +1,6 @@
 import { readJson, type ApiEnv } from "./api";
 import { bearerToken, registerTokens } from "./tokens";
+import { registerOAuth } from "./oauth";
 import { registerOperations } from "./operations";
 import { handleMcp } from "./mcp";
 import { z } from "zod";
@@ -111,6 +112,7 @@ api.use("*", async (c, next) =>
   c.get("scopes") ? c.json({ error: "Sign in with your account" }, 403) : next()
 );
 registerTokens(api);
+registerOAuth(api);
 
 api.get("/health", (c) => c.json({ ok: true }));
 
@@ -357,8 +359,68 @@ api.delete("/uploads", async (c) => {
 
 registerRoutes(api);
 
+const oauthPublicPaths = new Set([
+  "/api/auth/oauth2/token",
+  "/api/auth/oauth2/register",
+  "/api/auth/oauth2/revoke",
+  "/api/auth/jwks",
+  "/api/auth/.well-known/oauth-authorization-server",
+  "/api/auth/.well-known/openid-configuration",
+]);
+
+const addPublicCors = (response: Response) => {
+  const headers = new Headers(response.headers);
+  headers.set("Access-Control-Allow-Origin", "*");
+  headers.set("Access-Control-Allow-Methods", "GET, POST, HEAD, OPTIONS");
+  headers.set(
+    "Access-Control-Allow-Headers",
+    "Content-Type, Authorization, MCP-Protocol-Version, DPoP"
+  );
+  return new Response(response.body, {
+    status: response.status,
+    statusText: response.statusText,
+    headers,
+  });
+};
+
+const wellKnownPaths = new Set([
+  "/.well-known/oauth-protected-resource",
+  "/.well-known/oauth-protected-resource/mcp",
+  "/.well-known/oauth-authorization-server",
+  "/.well-known/openid-configuration",
+]);
+
+app.on(["GET", "HEAD", "OPTIONS"], "/.well-known/*", async (c) => {
+  const pathname = new URL(c.req.url).pathname;
+  if (!wellKnownPaths.has(pathname)) return c.text("Not found", 404);
+  if (c.req.method === "OPTIONS")
+    return addPublicCors(new Response(null, { status: 204 }));
+  const response = await auth.handler(c.req.raw);
+  return addPublicCors(response);
+});
+
+app.use("/api/auth/admin/*", async (c, next) => {
+  const current = await sessionUser(c.req.raw.headers);
+  if (!current) return c.json({ error: "Sign in first" }, 401);
+  if (current.role !== "admin")
+    return c.json({ error: "An admin has to do that" }, 403);
+  return next();
+});
 app.use("/api/auth/*", oneMbLimit);
-app.on(["GET", "POST"], "/api/auth/*", (c) => auth.handler(c.req.raw));
+app.on(
+  ["GET", "POST", "PATCH", "DELETE", "HEAD", "OPTIONS"],
+  "/api/auth/*",
+  async (c) => {
+    const pathname = new URL(c.req.url).pathname;
+    const isPublicOAuth = oauthPublicPaths.has(pathname);
+    if (c.req.method === "OPTIONS") {
+      if (!isPublicOAuth) return new Response(null, { status: 405 });
+      return addPublicCors(new Response(null, { status: 204 }));
+    }
+    const response = await auth.handler(c.req.raw);
+    return isPublicOAuth ? addPublicCors(response) : response;
+  }
+);
 app.route("/api", api);
 app.all("/mcp", oneMbLimit, (c) => handleMcp(c.req.raw));
 app.use("/uploads/*", serveStatic({ root: dataDir }));
